@@ -19,6 +19,22 @@ app.add_middleware(
 class ScrapeRequest(BaseModel):
     url: str
 
+def normalize_url(raw_url: str) -> str:
+    u = raw_url.strip()
+    # إصلاح الرابط في حال قامت الواجهة بقص الشرطات المائلة
+    if "whydonate.com" in u and "whydonate.com/" not in u:
+        slug = u.split("whydonate.com")[-1].lstrip("/")
+        return f"https://whydonate.com/fundraising/{slug}"
+    if "gofundme.com" in u and "://gofundme.com" not in u:
+        slug = u.split("gofundme.com")[-1].lstrip("/")
+        return f"https://www.://gofundme.comf/{slug}"
+    if "chuffed.org" in u and "chuffed.org/" not in u:
+        slug = u.split("chuffed.org")[-1].lstrip("/")
+        return f"https://chuffed.org{slug}"
+    if not u.startswith("http"):
+        u = "https://" + u.lstrip("/")
+    return u
+
 def parse_amount(val):
     if isinstance(val, (int, float)):
         return float(val)
@@ -58,7 +74,7 @@ def scrape_gofundme(url: str):
     offset = 0
     limit = 100
     while True:
-        api_url = f"https://gofundme.com{slug}/donations?limit={limit}&offset={offset}&sort=recent"
+        api_url = f"https://gateway.://gofundme.comweb-gateway/v1/feed/{slug}/donations?limit={limit}&offset={offset}&sort=recent"
         api_res = session.get(api_url, timeout=20)
         if api_res.status_code != 200:
             break
@@ -161,10 +177,8 @@ def scrape_chuffed(url: str):
 def scrape_whydonate(url: str):
     slug = url.rstrip("/").split("/")[-1].split("?")[0]
     session = requests.Session(impersonate="chrome124")
-    res = session.get(url, timeout=20)
-    soup = BeautifulSoup(res.text, "html.parser")
-    title = soup.find("h1").get_text(strip=True) if soup.find("h1") else slug
-
+    
+    title = slug
     raised, goal, currency, organizer = 0, 0, "EUR", "غير محدد"
     donors = []
 
@@ -177,7 +191,8 @@ def scrape_whydonate(url: str):
         goal = parse_amount(data.get("target_amount", 0))
         currency = data.get("currency", "EUR")
         user_info = data.get("user", {})
-        organizer = f"{user_info.get('first_name', '')} {user_info.get('last_name', '')}".strip() or organizer
+        if isinstance(user_info, dict):
+            organizer = f"{user_info.get('first_name', '')} {user_info.get('last_name', '')}".strip() or organizer
 
     page = 1
     while True:
@@ -219,7 +234,7 @@ def health_check():
 
 @app.post("/api/analyze")
 def analyze_campaign(req: ScrapeRequest):
-    url = req.url.strip()
+    url = normalize_url(req.url)
     try:
         if "gofundme.com" in url:
             result = scrape_gofundme(url)
@@ -228,7 +243,7 @@ def analyze_campaign(req: ScrapeRequest):
         elif "whydonate.com" in url:
             result = scrape_whydonate(url)
         else:
-            raise HTTPException(status_code=400, detail="الرابط غير مدعوم. يرجى إدخال رابط GoFundMe أو Chuffed أو Whydonate.")
+            raise HTTPException(status_code=400, detail=f"الرابط غير مدعوم: {url}")
 
         donors = sorted(result["donors"], key=lambda x: x["amount"], reverse=True)
         result["donors"] = donors
